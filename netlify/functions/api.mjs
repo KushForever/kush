@@ -1,4 +1,4 @@
-// KUSH — бэкенд одним файлом. Зависимостей нет, работает на Netlify без сборки.
+// KUSH — Netlify Function для Telegram, бронирований и платежей.
 // Переменные окружения задаются в Netlify: Site configuration → Environment variables
 //   TG_BOT_TOKEN   — токен бота от @BotFather
 //   TG_ADMIN_ID    — твой chat id (бот скажет его по команде /myid)
@@ -7,6 +7,7 @@
 //   BOT_BOOKING    — необязательно: off выключает «Бот бронирует», гости звонят сами
 //   AI_MODEL       — необязательно: модель, по умолчанию claude-haiku-5-5
 import crypto from "node:crypto";
+import { account, change, packs as PACKS, settle, sync, uuid, wallets } from "../lib/wallet.mjs";
 
 const TOKEN = process.env.TG_BOT_TOKEN || "";
 const ADMIN = process.env.TG_ADMIN_ID || "";
@@ -15,14 +16,13 @@ const AI_KEY = process.env.ANTHROPIC_API_KEY || "";
 const YK_SHOP = process.env.YOOKASSA_SHOP_ID || "";
 const YK_KEY = process.env.YOOKASSA_SECRET_KEY || "";
 // Пакеты должны совпадать с TOKEN_PACKS в index.html: цену считает сервер, а не браузер
-const PACKS = { t5: { tokens: 5, price: 149 }, t20: { tokens: 20, price: 500 }, t50: { tokens: 50, price: 1090 }, t120: { tokens: 120, price: 2290 } };
-async function yk(path, method = "GET", body) {
+async function yk(path, method = "GET", body, requestId = crypto.randomUUID()) {
   const r = await fetch("https://api.yookassa.ru/v3" + path, {
     method,
     headers: {
       Authorization: "Basic " + Buffer.from(YK_SHOP + ":" + YK_KEY).toString("base64"),
       "Content-Type": "application/json",
-      "Idempotence-Key": crypto.randomUUID(),
+      "Idempotence-Key": requestId,
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -127,9 +127,11 @@ async function onBooking(body, base0 = "") {
   if (!first.ok) return json({ ok: false, error: first.description || "Telegram не ответил" }, 502);
 
   const gid = tgUser ? String(tgUser.id) : "0";
-  const dt = f.who === "date" ? ":d" : "";
+  const dt = f.who === "date" ? "d" : "";
+  const ref = Buffer.from(body.requestId.replaceAll("-", ""), "hex").toString("base64url");
   const routeCode = /^[\w.~:-]{5,600}$/.test(String(body.route || "")) ? String(body.route) : "";
-  for (const it of items) {
+  const accepted = [];
+  for (const [index,it] of items.entries()) {
     const phone = cut(it.phone, 24);
     const body2 =
       `<b><i>${esc(cut(it.name, 60))}</i></b>\n` +
@@ -138,20 +140,21 @@ async function onBooking(body, base0 = "") {
       // телефон отдельной строкой без скобок: Telegram сам сделает его кнопкой вызова
       (phone ? esc(phone.replace(/[^\d+]/g, "")) : `Телефона в базе нет`) +
       (routeCode ? `\nМаршрут гостя: ${esc(base0 + "/?r=" + encodeURIComponent(routeCode))}` : "");
-    await tg("sendMessage", {
+    const delivered = await tg("sendMessage", {
       chat_id: ADMIN,
       text: body2,
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
       reply_markup: {
         inline_keyboard: [[
-          { text: "Забронировал", callback_data: `bk:ok:${gid}${dt}` },
-          { text: "Мест нет", callback_data: `bk:no:${gid}${dt}` },
+          { text: "Забронировал", callback_data: `bk:ok:${gid}:${dt}:${ref}:${index}` },
+          { text: "Мест нет", callback_data: `bk:no:${gid}:${dt}:${ref}:${index}` },
         ]],
       },
     });
+    if (delivered.ok) accepted.push(index);
   }
-  return json({ ok: true, notified: items.length, canReply: gid !== "0" });
+  return json({ ok: true, accepted, notified: accepted.length, canReply: gid !== "0" });
 }
 
 // ---------- поддержка и партнёрство ----------
@@ -274,19 +277,37 @@ async function replyToGuest(msg, gid) {
 }
 
 async function onWebhook(req, body) {
-  if (SECRET && req.headers.get("x-telegram-bot-api-secret-token") !== SECRET) return json({ ok: false }, 401);
+  if (!SECRET || req.headers.get("x-telegram-bot-api-secret-token") !== SECRET) return json({ ok: false }, 401);
   const base = siteBase(req);
   const msg = body.message;
   const cq = body.callback_query;
 
   if (cq) {
-    const [kind, act, gid, flag] = String(cq.data || "").split(":");
+    const [kind, act, gid, flag, ref, slot] = String(cq.data || "").split(":");
     const isDate = flag === "d";
     const chat = cq.message ? cq.message.chat.id : cq.from.id;
     const isAdmin = String(cq.from && cq.from.id) === String(ADMIN);
 
     if (kind === "bk" && isAdmin) {
       const done = act === "ok";
+      if (ref && /^[A-Za-z0-9_-]{22}$/.test(ref) && /^[0-9]$/.test(slot)) {
+        const store = wallets(YK_SHOP);
+        const hex = Buffer.from(ref,"base64url").toString("hex");
+        const id = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5");
+        const owner = await store.get("booking-" + id);
+        if (!owner) return json({ok:false},503);
+        const result = await change(store,owner,w => {
+          const b = w.bookings[id];
+          if (!b || b.state === "processing") return {write:false,retry:true};
+          if (!b.accepted.includes(Number(slot)) || b.results?.[slot]) return {write:false};
+          b.results ||= {};
+          b.results[slot] = done ? "ok" : "no";
+          if (!done) w.balance++;
+          return {write:true};
+        });
+        if (result.retry) return json({ok:false},503);
+        if (!result.write) return json({ok:true});
+      }
       const lines = cq.message && cq.message.text ? cq.message.text.split("\n") : [];
       const title = lines[0] || "место";
       const all = lines.join("\n");
@@ -496,6 +517,7 @@ export default async function handler(req) {
     const g = await yk("/payments/" + id);
     if (!g.ok) return json({ ok: false, error: "платёж не найден" }, 404);
     const pay = g.data;
+    if (pay.metadata?.owner || id === (process.env.KUSH_LEGACY_CREDIT || "").split(":")[0]) return json({ok:false, used:true});
     const tokens = Number(pay.metadata && pay.metadata.tokens) || 0;
     if (pay.status === "pending") return json({ ok: false, pending: true });
     if (pay.status === "canceled") return json({ ok: false, canceled: true });
@@ -503,7 +525,7 @@ export default async function handler(req) {
     if (pay.status === "waiting_for_capture") {
       const c = await yk("/payments/" + id + "/capture", "POST", { amount: pay.amount });
       if (c.ok && c.data.status === "succeeded") return json({ ok: true, tokens });
-      return json({ ok: false, used: true });
+      return json({ ok: false, pending: true });
     }
     return json({ ok: false, status: pay.status });
   }
@@ -520,23 +542,88 @@ export default async function handler(req) {
 
   if (path === "/tg") return onWebhook(req, body);
   if (path === "/ai") return onAI(req, body, url);
-  if (path === "/pay") {
-    if (!YK_SHOP || !YK_KEY) return json({ ok: false, error: "оплата пока не подключена" }, 503);
-    const pk = PACKS[String(body.pack || "")];
-    if (!pk) return json({ ok: false, error: "нет такого пакета" }, 400);
-    const base = siteBase(req);
-    const r = await yk("/payments", "POST", {
-      amount: { value: pk.price.toFixed(2), currency: "RUB" },
-      capture: false,
-      confirmation: { type: "redirect", return_url: base + "/?paid=1" },
-      description: `KUSH: ${pk.tokens} броней`,
-      metadata: { pack: String(body.pack), tokens: pk.tokens },
+  if (["/wallet", "/pay", "/wallet/recover", "/pay/notify"].includes(path)) {
+    if (!YK_SHOP || !YK_KEY) return json({ok:false, error:"Оплата недоступна."},503);
+    const store = wallets(YK_SHOP);
+    if (path === "/wallet/recover") {
+      const [id, tgId] = (process.env.KUSH_LEGACY_CREDIT || "").split(":");
+      if (!uuid.test(id) || !/^\\d{1,16}$/.test(tgId) || body.id !== id) return json({ok:false},404);
+      const owner = "tg-" + tgId;
+      const claim = "legacy-" + id;
+      await store.set(claim,owner,{onlyIfNew:true});
+      if (await store.get(claim) !== owner) return json({ok:false},409);
+      const result = await settle(store,YK_SHOP,owner,id,yk,true);
+      return json({ok:result.settled, credited:result.credited});
+    }
+    if (path === "/pay/notify") {
+      const id = body.object?.id;
+      const owner = body.object?.metadata?.owner;
+      if (!uuid.test(id) || !/^(tg-\\d{1,16}|web-[a-f0-9]{64})$/.test(owner)) return json({ok:true});
+      const w = await store.get(owner,{type:"json"});
+      if (w?.pending[id]) await settle(store,YK_SHOP,owner,id,yk);
+      return json({ok:true});
+    }
+    const owner = account(req,checkInitData(body.initData),body.initData);
+    if (!owner && !body.initData && path === "/wallet") {
+      const r = json({ok:true,balance:0,pending:0});
+      r.headers.set("set-cookie","__Host-kush_wallet=" + crypto.randomBytes(32).toString("hex") + "; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax");
+      return r;
+    }
+    if (!owner) return json({ok:false,error:"Откройте KUSH заново."},401);
+    if (path === "/wallet") return json({ok:true,...await sync(store,YK_SHOP,owner,yk)});
+    const pk = Object.hasOwn(PACKS,body.pack) && PACKS[body.pack];
+    if (!pk || !uuid.test(body.requestId)) return json({ok:false,error:"Обновите приложение."},400);
+    const key = crypto.createHash("sha256").update(owner + "/" + body.requestId + "/" + body.pack).digest("hex");
+    const r = await yk("/payments","POST",{
+      amount:{value:pk.price.toFixed(2),currency:"RUB"}, capture:true,
+      confirmation:{type:"redirect",return_url:siteBase(req) + "/?paid=1"},
+      description:`KUSH: ${pk.tokens} броней`,
+      metadata:{owner,pack:body.pack,tokens:pk.tokens}
+    },key);
+    if (!r.ok || !r.data.confirmation?.confirmation_url || !uuid.test(r.data.id)) return json({ok:false,error:"ЮKassa не открыла оплату."},502);
+    await change(store,owner,w => {
+      if (w.pending[r.data.id] || w.receipts[r.data.id]) return {write:false};
+      w.pending[r.data.id] = body.pack;
+      return {write:true};
     });
-    if (!r.ok || !r.data.confirmation) return json({ ok: false, error: (r.data && r.data.description) || "ЮKassa не ответила" }, 502);
-    return json({ ok: true, id: r.data.id, url: r.data.confirmation.confirmation_url });
-  }  if (!TOKEN || !ADMIN) return json({ ok: false, error: "бот не настроен" }, 503);
+    return json({ok:true,id:r.data.id,url:r.data.confirmation.confirmation_url});
+  }
+  if (!TOKEN || !ADMIN) return json({ ok: false, error: "бот не настроен" }, 503);
   if (path === "/register") return onRegister(body);
-  if (path === "/booking") return onBooking(body, siteBase(req));
+  if (path === "/booking") {
+    if ((process.env.BOT_BOOKING || "").toLowerCase() === "off") return json({ok:false,off:true});
+    const owner = account(req,checkInitData(body.initData),body.initData);
+    const clientId = body.requestId;
+    if (!owner || !uuid.test(clientId) || !Array.isArray(body.items) || !body.items.length || body.items.length > 10) return json({ok:false,error:"Обновите страницу перед бронированием."},400);
+    const store = wallets(YK_SHOP);
+    const hash = crypto.createHash("sha256").update(owner + "/" + clientId).digest("hex").slice(0,32);
+    const id = hash.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5");
+    body.requestId = id;
+    const count = body.items.length;
+    const reserved = await change(store,owner,w => {
+      if (w.bookings[id]) return {write:false,state:w.bookings[id].state, accepted:w.bookings[id].accepted};
+      if (w.balance < count) return {write:false,state:"insufficient"};
+      w.balance -= count;
+      w.bookings[id] = {state:"processing",count};
+      return {write:true,state:"new"};
+    });
+    if (reserved.state !== "new") return json({ok:reserved.state === "sent",state:reserved.state,
+      accepted:reserved.accepted, balance:reserved.balance, canReply:owner.startsWith("tg-")});
+    await store.set("booking-" + id,owner,{onlyIfNew:true});
+    const booking = await onBooking(body,siteBase(req));
+    const result = await booking.json();
+    const accepted = result.accepted || [];
+    const state = accepted.length ? "sent" : "failed";
+    const updated = await change(store,owner,w => {
+      const record = w.bookings[id];
+      if (record.state !== "processing") return {write:false};
+      record.state = state;
+      record.accepted = accepted;
+      w.balance += count - accepted.length;
+      return {write:true};
+    });
+    return json({...result,ok:!!accepted.length,state,accepted,balance:updated.balance});
+  }
 
   if (path === "/support") return onSupport(body);
   return json({ ok: false, error: "не знаю такой адрес" }, 404);
