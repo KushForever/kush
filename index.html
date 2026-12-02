@@ -2954,7 +2954,9 @@ async function sendBooking(){
   const items=state.calls.filter(c=>c.mode==="bot"&&c.status==="queue")
     .map(c=>({name:c.r.p.name+(state.vip[c.r.p.id]?" (VIP-зал)":""),area:c.r.p.area,time:hm(c.r.arrive),phone:c.r.p.phone||""}));
   if(!items.length)return null;
-  return apiPost("/booking",{
+  const fingerprint=JSON.stringify([items,routeCode(state.res),dateShort(),state.form.n]);
+  if(state.bookingFingerprint!==fingerprint){state.bookingFingerprint=fingerprint;state.bookingId=crypto.randomUUID()}
+  return apiPost("/booking",{requestId:state.bookingId,
     user:USER||{name:($("#bookName").value||"").trim()},
     form:{who:state.form.who,n:state.form.n,startText:hm(state.res.startMin),dateText:dateShort()},
     route:routeCode(state.res),
@@ -2966,17 +2968,14 @@ $("#btnRun").addEventListener("click",async()=>{
   if($("#btnRun").dataset.buy){openPay();return}
   state.running=true;renderCalls();
   const sent=await sendBooking();
+  if(sent&&Number.isSafeInteger(sent.balance))TOK.set(sent.balance);
   if(sent&&sent.ok){
-    for(const c of state.calls){
-      if(c.mode!=="bot"||c.status!=="queue")continue;
-      if(!TOK.spend(1)){c.mode="self";continue}
-      c.paid=true;c.status="sent";
-    }
+    const queued=state.calls.filter(c=>c.mode==="bot"&&c.status==="queue");
+    for(const index of sent.accepted||[]){const c=queued[index];if(c){c.paid=true;c.status="sent"}}
+    state.bookingFingerprint=null;
     state.running=false;renderCalls();buzz("ok");
     const el=$("#botNote");
-    if(el)el.innerHTML=sent.canReply
-      ?"Заявка у нас. Как только места подтвердят, бот напишет тебе здесь, в Telegram."
-      :"Заявка у нас. Как только места подтвердят, мы позвоним на "+esc((USER&&USER.phone)||"твой номер")+".";
+    if(el)el.textContent=sent.accepted.length===queued.length?"Заявка передана. Мы сообщим результат бронирования.":"Часть мест передана на бронь. Токены списаны только за переданные места.";
     return;
   }
   if(sent&&sent.off){
@@ -2985,26 +2984,11 @@ $("#btnRun").addEventListener("click",async()=>{
     const el=$("#botNote");if(el)el.innerHTML="Бот пока не бронирует сам. Позвони по номерам ниже, это бесплатно, токены не списаны.";
     return;
   }
-  const note=$("#botNote");
-  if(note)note.innerHTML="<b>Это показ работы.</b> Бот ещё не подключён к телефонии, поэтому разговор ниже — пример того, как он звонит. Номера мест открыты, по ним можно позвонить самому.";
-  for(let i=0;i<state.calls.length;i++){
-    const c=state.calls[i];if(c.mode!=="bot"||c.status!=="queue")continue;
-    const el=()=>$("#call-"+i);
-    const set=(s,txt)=>{c.status=s;const e=el();if(!e)return;e.dataset.status=s;e.querySelector(".status").textContent=txt||statusText(c);const sg=e.querySelector(".seg");if(sg)sg.remove()};
-    set("dial");try{el().scrollIntoView({block:"nearest",behavior:reduced?"auto":"smooth"})}catch(_){}
-    await sleep(1500/speed());
-    const t0=Date.now();set("live","На линии 0:00");
-    const timer=setInterval(()=>{const sec=Math.floor((Date.now()-t0)/1000*speed());const e=el();if(e&&c.status==="live")e.querySelector(".status").textContent="На линии "+Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0")},250);
-    for(const [w,txt] of script(c)){
-      const tx=el().querySelector(".tx");const ty=document.createElement("div");ty.className="ln typing "+w;ty.innerHTML="<i></i><i></i><i></i>";tx.appendChild(ty);
-      await sleep((450+Math.min(txt.length*22,1600))/speed());ty.remove();tx.insertAdjacentHTML("beforeend",lineHTML(w,txt));c.lines.push([w,txt]);await sleep(250/speed());
-    }
-    clearInterval(timer);
-    if(c.variant==="shift"){const rt=state.res.route,j=rt.indexOf(c.r);for(let q=j;q<rt.length;q++){rt[q].arrive+=30;rt[q].end+=30}document.querySelectorAll(".ct").forEach((s,q)=>{s.textContent=hm(state.calls[q].r.arrive)})}
-    set(c.variant==="prepay"?"prepay":c.variant==="shift"?"shift":"ok");
-    await sleep(450/speed());
-  }
   state.running=false;renderCalls();
+  if(sent&&sent.state==="failed")state.bookingFingerprint=null;
+  const note=$("#botNote");
+  if(note)note.textContent=sent&&sent.state==="insufficient"?"Недостаточно токенов на балансе.":"Не удалось подтвердить отправку. Проверь соединение и повтори проверку заявки.";
+
 });
 $("#btnBack").addEventListener("click",()=>{renderRoute(false);go("s-route")});
 function planText(){
@@ -3330,17 +3314,14 @@ const TOKEN_PACKS=[
   {id:"t50",tokens:50,price:1090},
   {id:"t120",tokens:120,price:2290}
 ];
-const START_TOKENS=0;          // сколько токенов дарим при регистрации
 const PAY_MODE="live";         // оплата через ЮKassa (ключи — в Netlify: YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY)
 const LOCK_ICON='<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>';
 const COIN_ICON='<svg class="coin-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#B6FF2E" stroke-width="2"/><path d="M9.5 7.5v9M9.5 12l4.5-4.5M10.5 11l4 5.5" fill="none" stroke="#B6FF2E" stroke-width="2" stroke-linecap="round"/></svg>';
 const TOK={
-  key(){return "kush_tok_"+(USER&&USER.phone?USER.phone:"guest")},
-  get(){const v=store.get(this.key());return typeof v==="number"&&v>=0?v:0},
-  set(v){store.set(this.key(),Math.max(0,Math.floor(v)));showTokens()},
-  add(v){this.set(this.get()+v)},
-  spend(v){const b=this.get();if(b<v)return false;this.set(b-v);return true},
-  init(){if(USER&&store.get(this.key())===null)this.set(START_TOKENS)}
+  balance:0,
+  get(){return this.balance},
+  set(value){if(Number.isSafeInteger(value)&&value>=0){this.balance=value;showTokens();if(state.screen==="s-book"&&!state.running)renderCalls()}},
+  init(){}
 };
 const tokWord=n=>plural(n,["токен","токена","токенов"]);
 function showTokens(){
@@ -3365,32 +3346,44 @@ function renderPay(){
   $("#payDemo").innerHTML='Оплата картой или SberPay через ЮKassa. Если бронь не получится, токен вернётся.';
 }
 function openPay(){
-  renderPay();const d=$("#payDlg");
+  refreshWallet();renderPay();const d=$("#payDlg");
   try{d.showModal()}catch(_){d.setAttribute("open","")}
 }
-$("#packs").addEventListener("click",e=>{
-  const b=e.target.closest("[data-pack]");if(!b)return;
-  const p=TOKEN_PACKS.find(x=>x.id===b.dataset.pack);if(!p)return;
-  b.disabled=true;const old=b.textContent;b.textContent="Открываю оплату…";
-  apiPost("/pay",{pack:p.id}).then(r=>{
-    if(r&&r.ok&&r.url){store.set("kush_pay_pending",{id:r.id,key:TOK.key(),tokens:p.tokens,at:Date.now()});
-      location.href=r.url;return}
-    b.disabled=false;b.textContent=old;
-    $("#payDemo").innerHTML='<b>Оплата пока не работает.</b> Мы её подключаем, попробуй чуть позже или напиши в поддержку.';
-  });
-});
-// вернулись с оплаты: проверяем платёж и начисляем токены ровно один раз
-async function checkPayment(tries){
-  const pend=store.get("kush_pay_pending");if(!pend||!pend.id)return;
-  let j=null;try{const r=await fetch("/api/pay/check?id="+encodeURIComponent(pend.id));j=await r.json()}catch(_){}
-  if(j&&j.ok){const cur=store.get(pend.key);store.set(pend.key,Math.max(0,(typeof cur==="number"?cur:0)+(j.tokens||pend.tokens)));store.del("kush_pay_pending");showTokens();
-    toastBig("Оплата прошла: +"+(j.tokens||pend.tokens)+" "+tokWord(j.tokens||pend.tokens)+" 🎉");return}
-  if(j&&(j.canceled||j.used)){store.del("kush_pay_pending");if(j.canceled)toastBig("Оплата отменена, деньги не списаны");return}
-  if(j&&j.pending&&tries<6)setTimeout(()=>checkPayment(tries+1),4000);
-  else if(Date.now()-(pend.at||0)>3*864e5)store.del("kush_pay_pending");
+let walletRequest=null, walletTimer;
+async function refreshWallet(){
+  if(walletRequest)return walletRequest;
+  clearTimeout(walletTimer);
+  walletRequest=apiPost("/wallet",{}).then(r=>{
+    if(r&&r.ok)TOK.set(r.balance);
+    if(!r||r.pending)walletTimer=setTimeout(refreshWallet,r?12000:25000);
+    return !!(r&&r.ok);
+  }).finally(()=>{walletRequest=null});
+  return walletRequest;
 }
+let openingCheckout=false;
+$("#packs").addEventListener("click",async e=>{
+  const button=e.target.closest("[data-pack]");
+  if(!button||openingCheckout)return;
+  openingCheckout=true;
+  const pack=button.dataset.pack;
+  try{
+    if(!await refreshWallet())throw new Error();
+    const retryKey="kush_checkout_retry_"+pack;
+    const saved=store.get(retryKey);
+    const requestId=saved&&Date.now()-saved.at<600000?saved.id:crypto.randomUUID();
+    store.set(retryKey,{id:requestId,at:Date.now()});
+    const r=await apiPost("/pay",{pack,requestId});
+    if(!r||!r.ok)throw new Error();
+    store.del(retryKey);
+    location.assign(r.url);
+  }catch(_){
+    $("#payDemo").textContent="Не удалось открыть оплату. Проверь соединение или открой KUSH заново.";
+  }finally{openingCheckout=false}
+});
+window.addEventListener("pageshow",refreshWallet);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshWallet()});
 function toastBig(msg){const el=document.createElement("div");el.className="paytoast";el.textContent=msg;document.body.appendChild(el);setTimeout(()=>el.classList.add("on"),20);setTimeout(()=>{el.classList.remove("on");setTimeout(()=>el.remove(),400)},4200)}
-checkPayment(0);
+refreshWallet();
 $("#tokChip").addEventListener("click",openPay);
 TOK.init();showTokens();
 try{renderHub()}catch(_){}
