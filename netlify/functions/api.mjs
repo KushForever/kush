@@ -547,7 +547,7 @@ export default async function handler(req) {
     const store = wallets(YK_SHOP);
     if (path === "/wallet/recover") {
       const [id, tgId] = (process.env.KUSH_LEGACY_CREDIT || "").split(":");
-      if (!uuid.test(id) || !/^\\d{1,16}$/.test(tgId) || body.id !== id) return json({ok:false},404);
+      if (!uuid.test(id) || !/^[0-9]{1,16}$/.test(tgId) || body.id !== id) return json({ok:false},404);
       const owner = "tg-" + tgId;
       const claim = "legacy-" + id;
       await store.set(claim,owner,{onlyIfNew:true});
@@ -558,7 +558,7 @@ export default async function handler(req) {
     if (path === "/pay/notify") {
       const id = body.object?.id;
       const owner = body.object?.metadata?.owner;
-      if (!uuid.test(id) || !/^(tg-\\d{1,16}|web-[a-f0-9]{64})$/.test(owner)) return json({ok:true});
+      if (!uuid.test(id) || !/^(tg-[0-9]{1,16}|web-[a-f0-9]{64})$/.test(owner)) return json({ok:true});
       const w = await store.get(owner,{type:"json"});
       if (w?.pending[id]) await settle(store,YK_SHOP,owner,id,yk);
       return json({ok:true});
