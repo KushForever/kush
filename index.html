@@ -3153,7 +3153,17 @@ function fmtPhone(raw){
   const d=phoneDigits(raw).slice(0,10);if(!d)return "";
   let o="+7 ("+d.slice(0,3);if(d.length>3)o+=")";if(d.length>3)o+=" "+d.slice(3,6);if(d.length>6)o+="-"+d.slice(6,8);if(d.length>8)o+="-"+d.slice(8,10);return o;
 }
+function presence() {
+  if (USER && initData && document.visibilityState === "visible") {
+    fetch("/api/presence",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({initData})}).catch(()=>{});
+  }
+}
+if (initData) {
+  setInterval(presence, 60000);
+  document.addEventListener("visibilitychange",presence);
+}
 function showUser(){
+  presence();
   const chip=$("#userChip");
   if(USER){chip.hidden=false;chip.innerHTML="<b>"+esc(USER.name)+"</b><span>Выйти</span>";$("#bookName").value=USER.name}
   else chip.hidden=true;
