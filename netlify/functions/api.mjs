@@ -92,6 +92,62 @@ function guestLine(user, tgUser) {
   return parts.join(", ") || "гость не представился";
 }
 
+
+function audience() {
+  return wallets(YK_SHOP || "kush");
+}
+
+async function audienceStats() {
+  const store = audience();
+  let registered = 0, online = 0;
+  const since = Date.now() - 5 * 60000;
+  for await (const page of store.list({prefix:"member/", paginate:true})) {
+    registered += page.blobs.length;
+    for (let k = 0; k < page.blobs.length; k += 30) {
+      const seen = await Promise.all(page.blobs.slice(k,k+30).map(b => store.get(b.key)));
+      online += seen.filter(t => Number(t) >= since).length;
+    }
+  }
+  let kopecks = 0, cursor;
+  do {
+    const query = new URLSearchParams({status:"succeeded",limit:"100"});
+    if (cursor) query.set("cursor",cursor);
+    const page = await yk("/payments?" + query);
+    if (!page.ok || !Array.isArray(page.data.items)) throw Error("ЮKassa недоступна");
+    for (const payment of page.data.items) {
+      if (!payment.test && payment.amount?.currency === "RUB" && Object.hasOwn(PACKS, payment.metadata?.pack)) {
+        kopecks += Math.round(Number(payment.amount.value)*100);
+      }
+    }
+    cursor = page.data.next_cursor;
+  } while (cursor);
+  return "Зарегистрированы в Mini App: " + registered + "\nОнлайн за последние 5 минут: " + online +
+    "\nОплаты пакетов за всё время: " + (kopecks/100).toLocaleString("ru-RU") + " ₽ (до комиссии и возвратов)." +
+    "\nПрежние регистрации пополняют счётчик при следующем входе в Mini App.";
+}
+
+async function adminCall(updateId, base) {
+  const credentials = process.env.VOX_SERVICE_ACCOUNT;
+  const phone = process.env.VOX_TEST_PHONE;
+  if (!credentials || !/^\+7\d{10}$/.test(phone || "")) return "Телефония ещё не настроена на сервере.";
+  const key = JSON.parse(credentials);
+  const now = Math.floor(Date.now()/1000);
+  const encode = obj => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  const token = encode({alg:"RS256",typ:"JWT",kid:key.key_id}) + "." +
+    encode({iss:String(key.account_id),iat:now,exp:now+90});
+  const signature = crypto.sign("RSA-SHA256",Buffer.from(token),key.private_key).toString("base64url");
+  const claim = await audience().set("call-update/" + updateId,"started",{onlyIfNew:true});
+  if (!claim.modified) return "Эта команда уже обработана.";
+  const proof = crypto.createHmac("sha256",SECRET).update("voice-result/"+updateId).digest("hex");
+  const callback = base + "/api/call-result";
+  const response = await fetch("https://api-node8.voximplant.com/platform_api/StartScenarios/",{
+    method:"POST",headers:{authorization:"Bearer " + token + "." + signature},
+    body:new URLSearchParams({rule_id:"3860655",script_custom_data:JSON.stringify({testPhone:phone,callerId:"default",callback,updateId,proof})})
+  });
+  const result = await response.json();
+  return response.ok && result.result === 1 ? "Voximplant принял тестовый звонок." : "Voximplant отклонил запуск. Проверь журнал.";
+}
+
 // ---------- регистрация ----------
 async function onRegister(body) {
   const tgUser = checkInitData(body.initData);
@@ -376,12 +432,19 @@ async function onWebhook(req, body) {
   const isAdmin = String(chat) === String(ADMIN);
   const t = (msg.text || "").trim();
   const cmd = t.startsWith("/") ? t.split(/[\s@]/)[0].toLowerCase() : "";
+  if (isAdmin && (cmd === "/stats" || cmd === "/calltest")) {
+    let text;
+    try { text = cmd === "/stats" ? await audienceStats() : await adminCall(body.update_id,base); }
+    catch { text = cmd === "/stats" ? "Не удалось получить статистику. Попробуй ещё раз." : "Статус звонка неизвестен. Проверь журнал Voximplant."; }
+    await tg("sendMessage",{chat_id:chat,text});
+    return json({ok:true});
+  }
   const replyText = (msg.reply_to_message && (msg.reply_to_message.text || msg.reply_to_message.caption)) || "";
 
   // команды
   if (cmd === "/start" || cmd === "/menu") {
     const text = isAdmin
-      ? `👋 Привет, ${esc(userName(msg.from))}!\n\nЭто пульт KUSH. Сюда приходят регистрации, заявки на бронь и вопросы гостей. Чтобы ответить гостю, жми «Ответить» под его сообщением.`
+      ? `👋 Привет, ${esc(userName(msg.from))}!\n\nЭто пульт KUSH. /stats — аудитория и оплаты. /calltest — один звонок на тестовый номер. Сюда приходят регистрации, заявки на бронь и вопросы гостей. Чтобы ответить гостю, жми «Ответить» под его сообщением.`
       : `👋 <b>Привет, ${esc(userName(msg.from))}!</b>\n\n` +
         `Я KUSH, твой гид по вечернему Питеру. Скажи, с кем идёшь, во сколько и на какой бюджет, и я соберу вечер за минуту:\n\n` +
         `🍽 рестораны, бары, бани и спа, шоу и прогулки рядом друг с другом\n` +
@@ -589,6 +652,24 @@ export default async function handler(req) {
     return json({ok:true,id:r.data.id,url:r.data.confirmation.confirmation_url});
   }
   if (!TOKEN || !ADMIN) return json({ ok: false, error: "бот не настроен" }, 503);
+  if (path === "/call-result") {
+    if (!SECRET || !Number.isSafeInteger(body.updateId) || !/^[a-f0-9]{64}$/.test(body.proof || "")) return json({ok:false},403);
+    const expected = crypto.createHmac("sha256",SECRET).update("voice-result/"+body.updateId).digest();
+    if (!crypto.timingSafeEqual(expected,Buffer.from(body.proof,"hex"))) return json({ok:false},403);
+    const store = audience();
+    if (!await store.get("call-update/"+body.updateId)) return json({ok:false},404);
+    const notes = (Array.isArray(body.notes) ? body.notes : []).slice(-12).map(x=>cut(x,220)).join("\n");
+    const result = cut(body.result,350);
+    const saved = await store.setJSON("call-result/"+body.updateId,{notes,result,time:Date.now()},{onlyIfNew:true});
+    if (saved.modified) await tg("sendMessage",{chat_id:ADMIN,text:"Тестовый звонок KUSH\n" + result + "\nРаспознанные реплики:\n" + (notes || "Нет распознанных реплик")});
+    return json({ok:true});
+  }
+  if (path === "/presence") {
+    const user = checkInitData(body.initData);
+    if (!Number.isSafeInteger(user?.id)) return json({ok:false},401);
+    await audience().set("member/" + user.id,String(Date.now()));
+    return json({ok:true});
+  }
   if (path === "/register") return onRegister(body);
   if (path === "/booking") {
     if ((process.env.BOT_BOOKING || "").toLowerCase() === "off") return json({ok:false,off:true});
