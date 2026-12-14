@@ -97,33 +97,62 @@ function audience() {
   return wallets(YK_SHOP || "kush");
 }
 
-async function audienceStats() {
+const STATS_BUTTON = "📊 Статистика KUSH";
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function audienceSummary(now) {
   const store = audience();
-  let registered = 0, online = 0;
-  const since = Date.now() - 5 * 60000;
+  let members = 0, activeWeek = 0, online = 0;
   for await (const page of store.list({prefix:"member/", paginate:true})) {
-    registered += page.blobs.length;
+    members += page.blobs.length;
     for (let k = 0; k < page.blobs.length; k += 30) {
       const seen = await Promise.all(page.blobs.slice(k,k+30).map(b => store.get(b.key)));
-      online += seen.filter(t => Number(t) >= since).length;
+      for (const value of seen) {
+        const time = Number(value);
+        if (time >= now - WEEK_MS && time <= now) activeWeek++;
+        if (time >= now - 300000 && time <= now) online++;
+      }
     }
   }
-  let kopecks = 0, cursor;
+  return `Пользователей Mini App в учёте: ${members}\nЗаходили за 7 дней: ${activeWeek}\nЗа последние 5 минут: ${online}`;
+}
+
+async function paymentSummary(now) {
+  const rub = cents => (cents / 100).toLocaleString("ru-RU") + " ₽";
+  let total = 0, weekly = 0, count = 0, cursor;
   do {
     const query = new URLSearchParams({status:"succeeded",limit:"100"});
     if (cursor) query.set("cursor",cursor);
     const page = await yk("/payments?" + query);
     if (!page.ok || !Array.isArray(page.data.items)) throw Error("ЮKassa недоступна");
-    for (const payment of page.data.items) {
-      if (!payment.test && payment.amount?.currency === "RUB" && Object.hasOwn(PACKS, payment.metadata?.pack)) {
-        kopecks += Math.round(Number(payment.amount.value)*100);
+    for (const p of page.data.items) {
+      if (p.test || p.amount?.currency !== "RUB" || !Object.hasOwn(PACKS, p.metadata?.pack)) continue;
+      const cents = Math.round(Number(p.amount.value) * 100);
+      const captured = Date.parse(p.captured_at);
+      if (!Number.isSafeInteger(cents) || !Number.isFinite(captured)) throw Error("Неполные данные оплаты");
+      if (captured > now) continue;
+      total += cents;
+      if (captured >= now - WEEK_MS) {
+        weekly += cents;
+        count++;
       }
     }
     cursor = page.data.next_cursor;
   } while (cursor);
-  return "Зарегистрированы в Mini App: " + registered + "\nОнлайн за последние 5 минут: " + online +
-    "\nОплаты пакетов за всё время: " + (kopecks/100).toLocaleString("ru-RU") + " ₽ (до комиссии и возвратов)." +
-    "\nПрежние регистрации пополняют счётчик при следующем входе в Mini App.";
+  return `💳 За последние 7 дней: ${rub(weekly)}\nУспешных оплат: ${count}\nЗа всё время: ${rub(total)}\nОплаты пакетов до комиссий и возвратов.`;
+}
+
+async function sendStats(chat) {
+  const now = Date.now();
+  const [people, money] = await Promise.allSettled([audienceSummary(now), paymentSummary(now)]);
+  const stamp = new Date(now).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",dateStyle:"short",timeStyle:"short"});
+  const text = ["📊 KUSH · " + stamp + " МСК",
+    money.status === "fulfilled" ? money.value : "ЮKassa временно не вернула данные об оплатах.",
+    people.status === "fulfilled" ? people.value : "Статистика пользователей временно недоступна."
+  ].join("\n\n");
+  await tg("sendMessage",{chat_id:chat,text,reply_markup:{
+    keyboard:[[{text:STATS_BUTTON}]],resize_keyboard:true,is_persistent:true
+  }});
 }
 
 async function adminCall(updateId, base) {
@@ -344,6 +373,11 @@ async function onWebhook(req, body) {
     const chat = cq.message ? cq.message.chat.id : cq.from.id;
     const isAdmin = String(cq.from && cq.from.id) === String(ADMIN);
 
+    if (kind === "stats" && isAdmin && cq.message?.chat.type === "private" && String(chat) === String(ADMIN)) {
+      await tg("answerCallbackQuery", {callback_query_id:cq.id});
+      await sendStats(chat);
+      return json({ok:true});
+    }
     if (kind === "bk" && isAdmin) {
       const done = act === "ok";
       if (ref && /^[A-Za-z0-9_-]{22}$/.test(ref) && /^[0-9]$/.test(slot)) {
@@ -432,10 +466,14 @@ async function onWebhook(req, body) {
   const isAdmin = String(chat) === String(ADMIN);
   const t = (msg.text || "").trim();
   const cmd = t.startsWith("/") ? t.split(/[\s@]/)[0].toLowerCase() : "";
-  if (isAdmin && (cmd === "/stats" || cmd === "/calltest")) {
+  if (isAdmin && (cmd === "/stats" || (t === STATS_BUTTON && !msg.reply_to_message))) {
+    await sendStats(chat);
+    return json({ok:true});
+  }
+  if (isAdmin && cmd === "/calltest") {
     let text;
-    try { text = cmd === "/stats" ? await audienceStats() : await adminCall(body.update_id,base); }
-    catch { text = cmd === "/stats" ? "Не удалось получить статистику. Попробуй ещё раз." : "Статус звонка неизвестен. Проверь журнал Voximplant."; }
+    try { text = await adminCall(body.update_id,base); }
+    catch { text = "Статус звонка неизвестен. Проверь журнал Voximplant."; }
     await tg("sendMessage",{chat_id:chat,text});
     return json({ok:true});
   }
@@ -443,6 +481,8 @@ async function onWebhook(req, body) {
 
   // команды
   if (cmd === "/start" || cmd === "/menu") {
+    const keyboard = startKeyboard(base);
+    if (isAdmin) keyboard.inline_keyboard.unshift([{text:STATS_BUTTON,callback_data:"stats:open"}]);
     const text = isAdmin
       ? `👋 Привет, ${esc(userName(msg.from))}!\n\nЭто пульт KUSH. /stats — аудитория и оплаты. /calltest — один звонок на тестовый номер. Сюда приходят регистрации, заявки на бронь и вопросы гостей. Чтобы ответить гостю, жми «Ответить» под его сообщением.`
       : `👋 <b>Привет, ${esc(userName(msg.from))}!</b>\n\n` +
@@ -455,7 +495,7 @@ async function onWebhook(req, body) {
       chat_id: chat,
       parse_mode: "HTML",
       text,
-      reply_markup: startKeyboard(base),
+      reply_markup: keyboard,
     });
     return json({ ok: true });
   }
