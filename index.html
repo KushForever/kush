@@ -2204,6 +2204,74 @@ function slot(p,t,cur,lim){
   return {leg,arrive,end,wait};
 }
 function startOf(f){return (f.start<5?f.start+24:f.start)*60}
+// Coordinates stay in memory for the current route only.
+let nearbyOrigin = null;
+let nearbyRequest = null;
+let nearbyMessage = "";
+
+function updateNearby() {
+  const button = $("#nearby");
+  if (!button) return;
+  button.setAttribute("aria-pressed", String(!!nearbyOrigin || !!nearbyRequest));
+  $("#nearbyStatus").textContent = nearbyMessage;
+  $("#next").disabled = !!nearbyRequest;
+}
+
+function clearNearby(message = "") {
+  clearTimeout(nearbyRequest);
+  nearbyRequest = null;
+  nearbyOrigin = null;
+  nearbyMessage = message;
+  updateNearby();
+}
+
+function toggleNearby() {
+  if (nearbyRequest || nearbyOrigin) return clearNearby();
+  const fail = () => {
+    if (nearbyRequest === request) clearNearby("Геопозиция недоступна. Проверь разрешение или продолжи без «Рядом».");
+  };
+  const request = setTimeout(fail, 15000);
+  nearbyRequest = request;
+  nearbyMessage = "Определяем местоположение… Повторное нажатие отменит поиск.";
+  updateNearby();
+  function receive(coords) {
+    if (nearbyRequest !== request) return;
+    if (!coords || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) return fail();
+    const point = {x:(coords.longitude-LON0)*KX, y:(coords.latitude-LAT0)*KY};
+    if (!PLACES.some(p => dist(point,p) <= 5)) {
+      clearNearby("В радиусе 5 км мест пока нет. Можно собрать маршрут по Петербургу без «Рядом».");
+      return;
+    }
+    clearTimeout(request);
+    nearbyRequest = null;
+    nearbyOrigin = point;
+    nearbyMessage = "Сначала покажем ближайшие места. Расстояния считаем на устройстве.";
+    updateNearby();
+  }
+  try {
+    const manager = TG?.isVersionAtLeast?.("8.0") && TG.LocationManager;
+    if (manager) {
+      const locate = () => {
+        if (request !== nearbyRequest) return;
+        try {
+          if (manager.isLocationAvailable) manager.getLocation(receive);
+          else fail();
+        } catch { fail(); }
+      };
+      if (manager.isInited) locate();
+      else manager.init(locate);
+    } else {
+      navigator.geolocation.getCurrentPosition(pos => receive(pos.coords), fail, {timeout:12000, maximumAge:60000});
+    }
+  } catch { fail(); }
+}
+
+function nearbyPenalty(place) {
+  if (!nearbyOrigin) return 0;
+  const km = dist(nearbyOrigin,place);
+  return 7 * km + (km > 2 ? 12 : 0);
+}
+
 function build(){
   const a=buildOnce(1),f=state.form,full=f.hours*60;
   const used=r=>r.route.length?r.route[r.route.length-1].end-r.startMin:0;
@@ -2236,6 +2304,8 @@ function extendOver(res){
       if(sl.end>res.endMin+200)continue;
       const cost=(p.check||0)*n;if(spent+cost>B)continue;
       let sc=-sl.leg.min/4-sl.wait/10+(p.pick?2:0)+((pr.boost||[]).includes(p.id)?8:0)+(f.who==="date"&&p.romantic?3:0)+rnd(state.seed,p.id)*2;
+      if(nearbyOrigin && dist(nearbyOrigin,p)>5)continue;
+      sc-=nearbyPenalty(p);
       if(sc>bs){bs=sc;best=p;bi=sl}
     }
     if(best){r.push(Object.assign({p:best,over:true},bi,{cost:(best.check||0)*n}));spent+=(best.check||0)*n}
@@ -2379,6 +2449,8 @@ function buildOnce(relax){
       if(left<130&&["bar","view","party"].includes(p.type))s+=1.5;
       if(reserve&&spent+cost+reserve>B)s-=12;
       s+=rnd(state.seed,p.id)*3.6;
+      if(nearbyOrigin && !forced && dist(nearbyOrigin,p)>5)continue;
+      if(!forced)s-=nearbyPenalty(p);
       if(s>bestS){bestS=s;best=p;bestInfo={leg,arrive,end,cost}}
     }
     if(!best)break;
@@ -2437,7 +2509,9 @@ function stepHTML(i){
     '<div class="wish"><label class="lbl" for="wishIn">Пожелания</label><textarea id="wishIn" placeholder="Например: хочу посидеть в баре с живой музыкой, потом поесть, без музеев">'+esc(f.wish)+'</textarea>'+
     '<button class="mic" data-mic="wishIn" type="button"><i><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg></i>Записать голосом</button></div>'+
     '<p class="micnote" data-micnote="wishIn"></p><span class="lbl" style="margin-top:18px">Лень писать? Выбери</span><div class="chips">'+
-    QUICK.map(q=>'<button class="chip" style="--cat:var(--c-'+q.types[0]+')" data-quick="'+q.id+'" aria-pressed="'+f.quick.includes(q.id)+'"><span class="d"></span>'+q.label+'</button>').join("")+'</div>';
+    QUICK.map(q=>'<button class="chip" style="--cat:var(--c-'+q.types[0]+')" data-quick="'+q.id+'" aria-pressed="'+f.quick.includes(q.id)+'"><span class="d"></span>'+q.label+'</button>').join("")+
+    '<button type="button" class="chip" id="nearby" style="--cat:var(--neon)" aria-pressed="false"><span class="d"></span>Рядом</button></div>'+
+    '<p class="micnote" role="status" id="nearbyStatus"></p>';
 }
 function tile(v,t,s){return '<button class="tile" data-who="'+v+'" aria-pressed="'+(state.form.who===v)+'"><b>'+t+'</b><span>'+s+'</span></button>'}
 function renderStep(dir){
@@ -2445,10 +2519,13 @@ function renderStep(dir){
   $("#stepNo").textContent="Шаг "+(state.step+1)+" из "+STEPS;
   $("#barFill").style.width=((state.step+1)/STEPS*100)+"%";
   $("#next").innerHTML=state.step===STEPS-1?'Собрать маршрут':'Дальше';
+  $("#next").disabled=false;
+  updateNearby();
   if(state.step===2&&dir!==0)setTimeout(()=>{const b=$("#bIn");if(b)b.focus()},350);
 }
 $("#stepBody").addEventListener("click",e=>{
   const el=e.target.closest("button");if(!el)return;const f=state.form;
+  if(el.id==="nearby")return toggleNearby();
   if(el.dataset.who){f.who=el.dataset.who;f.n=f.who==="date"?2:f.who==="solo"?1:Math.max(2,f.n);renderStep(0)}
   else if(el.dataset.date!==undefined){setDate(+el.dataset.date);document.querySelectorAll("[data-date]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.date===el.dataset.date));const di=$("#dateIn");if(di)di.value=isoD(TODAY)}
   else if(el.dataset.move){f.move=el.dataset.move;document.querySelectorAll("[data-move]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.move===f.move))}
@@ -2464,7 +2541,7 @@ $("#stepBody").addEventListener("input",e=>{
   if(id==="wishIn"){f.wish=e.target.value}
 });
 $("#stepBody").addEventListener("keydown",e=>{if(e.target.id==="bIn"&&e.key==="Enter")$("#next").click()});
-$("#back").addEventListener("click",()=>{if(state.step>0){state.step--;renderStep(-1)}else go("s-home")});
+$("#back").addEventListener("click",()=>{if(nearbyRequest)clearNearby();if(state.step>0){state.step--;renderStep(-1)}else go("s-home")});
 $("#next").addEventListener("click",()=>{
   if(state.step===2){const b=budgetNum();if(b<300){$("#bErr").textContent=b?"Слишком мало, чтобы куда-то сходить. Впиши хотя бы 300 ₽.":"Впиши сумму, на которую рассчитываешь.";return}}
   if(state.step<STEPS-1){state.step++;renderStep(1);return}
@@ -2508,6 +2585,7 @@ document.addEventListener("click",e=>{
 
 /* ---------- экраны ---------- */
 function go(id){
+  if(id==="s-home") clearNearby();
   const cur=document.querySelector(".screen.on");
   const show=()=>{$("#"+id).classList.add("on");state.screen=id;document.body.dataset.screen=id;tgChrome();if(id==="s-home")try{renderHub()}catch(_){}if(id==="s-route")try{saveLast()}catch(_){}if(id==="s-route"&&LMAP&&LMAP._kushFit){[60,400,900].forEach(t=>setTimeout(()=>LMAP&&LMAP._kushFit&&LMAP._kushFit(),t))}try{window.scrollTo({top:0,behavior:reduced?"auto":"smooth"})}catch(_){}}
   if(cur&&cur.id!==id&&!reduced){cur.classList.add("out");setTimeout(()=>{cur.classList.remove("on","out");show()},240)}
@@ -2538,6 +2616,7 @@ function renderRoute(animate){
   const h=f.start;const part=h<5?"Ночь":h<12?"Утро":h<17?"День":h<22?"Вечер":"Ночь";
   $("#rTitle").textContent=part+(f.who==="date"?" для двоих":f.who==="solo"?" для себя":" с компанией из "+f.n);
   const tags=[dateShort(),whoLabel(f),hoursTxt(f.hours)];
+  if(nearbyOrigin && r.length)tags.push("До старта ≈ "+kmTxt(dist(nearbyOrigin,r[0].p))+" по прямой");
   $("#rTags").innerHTML=tags.map(t=>"<span>"+esc(t)+"</span>").join("");
   $("#rUnderstood").textContent="";
   {const nm=namedMiss(res).trim(),al=$("#rAlert");al.hidden=!nm;al.innerHTML=nm?"<b>Важно.</b> "+esc(nm):""}
@@ -2546,7 +2625,7 @@ function renderRoute(animate){
   const km=r.reduce((s,x)=>s+x.leg.km,0),bookN=r.filter(x=>x.p.booking||x.p.tickets).length;
   $("#stats").innerHTML=stat(plural(r.length,["место","места","мест"]),r.length)+stat("",hm(res.startMin)+"–"+hm(finish))+(km>0.05?stat("пешком",kmTxt(km)):"")+stat(bookN?plural(bookN,["бронь","брони","броней"]):"брони не нужны",bookN||"");
   if(!r.length){
-    $("#timeline").innerHTML='<li><div class="empty">Под такие условия ничего не нашлось. Попробуй увеличить бюджет или время, или поменяй пожелания.</div></li>';
+    $("#timeline").innerHTML='<li><div class="empty">'+(nearbyOrigin?'В радиусе 5 км подходящих мест нет. Убери «Рядом» или измени пожелания.':'Под такие условия ничего не нашлось. Попробуй увеличить бюджет или время, или поменяй пожелания.')+'</div></li>';
     if(LMAP){try{LMAP.remove()}catch(_){}LMAP=null}$("#map").innerHTML="";$("#legend").innerHTML="";$("#rNote").innerHTML="";$("#feedback").hidden=true;return;
   }
   $("#feedback").hidden=false;
