@@ -1729,7 +1729,12 @@ const KUSH_PLACES=[
   {"id": "marsovo", "kw": ["марсово", "марсов"], "pick": true, "name": "Марсово поле", "type": "walk", "area": "Марсово поле, рядом с Летним садом", "lat": 59.9435, "lon": 30.332, "minutes": 40, "check": 0, "open": "00:00", "close": "00:00", "booking": false, "unit": "", "who": ["date", "friends", "solo"], "maxGroup": 50, "note": "большое поле между Летним садом и Мойкой, хорошо пройтись перед ужином", "photo": ""},
   {"id": "italian", "kw": ["итальянск"], "pick": true, "name": "Итальянская улица", "type": "walk", "area": "Итальянская улица, от Манежной площади к Площади искусств", "lat": 59.9365, "lon": 30.334, "minutes": 30, "check": 0, "open": "00:00", "close": "00:00", "booking": false, "unit": "", "who": ["date", "friends", "solo"], "maxGroup": 50, "note": "тихая красивая улица в центре: Манежная площадь, Площадь искусств", "photo": ""},
   {"id": "park300", "kw": ["300-лет", "трехсотлет", "трёхсотлет", "парк 300"], "pick": true, "name": "Парк 300-летия Петербурга", "type": "walk", "area": "Приморский проспект, у Лахты", "lat": 59.983, "lon": 30.201, "minutes": 60, "check": 0, "open": "00:00", "close": "00:00", "booking": false, "unit": "", "who": ["date", "friends", "solo"], "maxGroup": 50, "note": "парк на берегу Финского залива с видом на Лахта Центр, закаты", "photo": ""},
-  {"id": "frantsuza", "kw": ["frantsuza", "франц", "француз"], "pick": true, "name": "Frantsuza Bistrot", "type": "food", "area": "набережная Адмирала Лазарева, 22", "lat": 59.9635, "lon": 30.285, "minutes": 90, "check": 2500, "open": "12:00", "close": "23:00", "booking": true, "phone": "+7 (812) 660-85-90", "unit": "столик", "who": ["date", "friends", "solo"], "maxGroup": 10, "cu": ["european"], "note": "французское бистро шефа Ивана Фролухина: беф бургиньон, голубцы из утки, лимонный тарт; часы уточняй", "photo": ""}
+  {"id": "frantsuza", "kw": ["frantsuza", "франц", "француз"], "pick": true, "name": "Frantsuza Bistrot", "type": "food", "area": "набережная Адмирала Лазарева, 22", "lat": 59.9635, "lon": 30.285, "minutes": 90, "check": 2500, "open": "12:00", "close": "23:00", "booking": true, "phone": "+7 (812) 660-85-90", "unit": "столик", "who": ["date", "friends", "solo"], "maxGroup": 10, "cu": ["european"], "note": "французское бистро шефа Ивана Фролухина: беф бургиньон, голубцы из утки, лимонный тарт; часы уточняй", "photo": ""},
+  {"id":"isaacwalk","name":"Исаакиевская площадь и Александровский сад","area":"От Медного всадника к Исаакиевскому собору","lat":59.9342,"lon":30.3056,"kw":["у исакия","у исаакия","исаакиевская площадь"],"note":"По аллеям от Невы к Исаакиевской площади и Малой Морской.","open":"00:00","close":"00:00","type":"walk","minutes":35,"check":0,"booking":false,"far":false,"country":false},
+  {"id":"lakhtawalk","name":"Набережная у Лахты","area":"У Финского залива","lat":59.986,"lon":30.178,"kw":["набережная лахты","у лахты"],"note":"Прогулка у воды с видом на залив и башню.","open":"00:00","close":"00:00","type":"walk","minutes":35,"check":0,"booking":false,"far":false,"country":false},
+  {"id":"el_serovo","name":"Ель","area":"Серово, Приморское шоссе, 640А, лит. А","lat":60.197134,"lon":29.567805,"kw":["ресторан ель","ель у финского","серово"],"note":"У Финского залива. Перед выездом уточни наличие столиков.","open":"10:00","close":"23:00","type":"food","minutes":90,"check":2500,"booking":false,"phone":"+78124332312","trip":70,"far":true,"country":true},
+  {"id":"vkus_zhizni","name":"Вкус Жизни · Русская Красавица","area":"Выборгский район, у Межозерного","lat":60.376333,"lon":29.135601,"kw":["русская красавица","русской красавиц","русскую красавиц","вкус жизни"],"note":"Панорамный ресторан на берегу озера. Уточни въезд для гостей.","open":"10:00","close":"20:00","type":"food","minutes":90,"check":2500,"booking":false,"phone":"+79111727777","trip":105,"far":true,"country":true,"late":{"5":"22:00","6":"22:00"}},
+  {"id":"ambar7","name":"Амбар · Семь Озёр","area":"Красногвардейская дорога, 201к1","lat":60.30639,"lon":29.1321,"kw":["семь озер","семи озер","7 озер","ресторан амбар"],"note":"Ресторан загородного комплекса. При звонке добавочный 3.","open":"09:00","close":"23:00","type":"food","minutes":90,"check":2500,"booking":false,"phone":"+79219040101","trip":95,"far":true,"country":true}
 ];
 /* =================== конец базы =================== */
 
@@ -2067,6 +2072,7 @@ function routeHits(clause,r){
 }
 function parseEdit(text){
   const r=state.res?state.res.route:[];
+
   const low=normTxt(text);
   const ch={like:[],avoid:[],include:[],exclude:[],boost:[],cuisine:[],cuisineAvoid:[],cheap:false,lux:false,compact:false,maxStops:null,hours:null,start:null,said:[]};
   const pos=[],neg=[];
@@ -2139,6 +2145,20 @@ function editSummary(ch){
 async function interpretEdit(text){
   const ch=parseEdit(text);
   const r=state.res?state.res.route:[];
+  const low=normTxt(text);
+  if(/(?:убер|убрат|удал|исключ|без |не хочу|выкин|отмен).{0,32}(?:парк|прогул|гуля|марсов|сад)|(?:парк|прогул|марсов).{0,18}(?:убер|убрат|не нужен|удал)/.test(low)){
+    ch.noWalk=true;ch.avoid=["walk"];ch.like=ch.like.filter(t=>t!=="walk");
+    ch.exclude=PLACES.filter(p=>p.type==="walk").map(p=>p.id);
+    ch.include=ch.include.filter(id=>!ch.exclude.includes(id));
+    ch.replace=ch.fresh=false;
+    const target=/кальян/.test(low)?"hookah":/сигар/.test(low+" "+state.form.wish)||r.some(x=>x.p.type==="cigar")?"cigar":"hookah";
+    if(/сразу|только|напрямую/.test(low)&&/кури|сигар|кальян|фрейд/.test(low)&&!/потом|после этого/.test(low)){
+      ch.onlyType=target;ch.like=[target];ch.maxStops=1;
+      ch.include=r.filter(x=>x.p.type===target).slice(0,1).map(x=>x.p.id);
+      ch.summary=target==="cigar"?"Сразу в сигарный клуб, без прогулки.":"Сразу в кальянную, без прогулки.";
+    }else ch.summary="Убрал прогулку.";
+    return ch;
+  }
   const prompt=`Ты правишь маршрут по Санкт-Петербургу по просьбе человека. Верни ТОЛЬКО JSON:
 {"like":[],"avoid":[],"include":[],"exclude":[],"cuisine":[],"cuisineAvoid":[],"cheap":false,"lux":false,"compact":false,"fresh":false,"replace":false,"maxStops":null,"hours":null,"start":null}
 like/avoid: типы food, coffee, walk, culture, view, bar, party, cinema, active, show, relax, cigar, hookah, workshop, fun, billiard, которые надо добавить или убрать вообще.
@@ -2214,6 +2234,19 @@ function updateNearby() {
   if (!button) return;
   button.setAttribute("aria-pressed", String(!!nearbyOrigin || !!nearbyRequest));
   $("#nearbyStatus").textContent = nearbyMessage;
+  const area=$("#nearbyArea");
+  if(area){
+    area.hidden=!nearbyMessage;
+    area.value=nearbyOrigin?.area||"";
+    area.onchange=()=>{
+      const p=PLACES.find(q=>q.id===area.value);
+      if(!p)return clearNearby();
+      clearTimeout(nearbyRequest);nearbyRequest=null;
+      nearbyOrigin={x:p.x,y:p.y,area:p.id};
+      nearbyMessage="В радиусе 5 км от точки «"+p.name+"».";
+      updateNearby();
+    };
+  }
   $("#next").disabled = !!nearbyRequest;
 }
 
@@ -2228,7 +2261,7 @@ function clearNearby(message = "") {
 function toggleNearby() {
   if (nearbyRequest || nearbyOrigin) return clearNearby();
   const fail = () => {
-    if (nearbyRequest === request) clearNearby("Геопозиция недоступна. Проверь разрешение или продолжи без «Рядом».");
+    if (nearbyRequest === request) clearNearby("Геопозиция недоступна. Выбери точку рядом с собой в списке ниже.");
   };
   const request = setTimeout(fail, 15000);
   nearbyRequest = request;
@@ -2248,22 +2281,25 @@ function toggleNearby() {
     nearbyMessage = "Сначала покажем ближайшие места. Расстояния считаем на устройстве.";
     updateNearby();
   }
+  function browserLocation(){
+    if(request!==nearbyRequest)return;
+    try{navigator.geolocation.getCurrentPosition(pos=>receive(pos.coords),fail,{timeout:9000,maximumAge:60000})}catch{fail()}
+  }
   try {
     const manager = TG?.isVersionAtLeast?.("8.0") && TG.LocationManager;
     if (manager) {
       const locate = () => {
         if (request !== nearbyRequest) return;
         try {
-          if (manager.isLocationAvailable) manager.getLocation(receive);
-          else fail();
-        } catch { fail(); }
+          if(manager.isAccessRequested&&!manager.isAccessGranted)return fail();
+          if(manager.isLocationAvailable)manager.getLocation(receive);
+          else browserLocation();
+        } catch { browserLocation(); }
       };
       if (manager.isInited) locate();
       else manager.init(locate);
-    } else {
-      navigator.geolocation.getCurrentPosition(pos => receive(pos.coords), fail, {timeout:12000, maximumAge:60000});
-    }
-  } catch { fail(); }
+    } else browserLocation();
+  } catch { browserLocation(); }
 }
 
 function nearbyPenalty(place) {
@@ -2277,39 +2313,13 @@ function build(){
   const used=r=>r.route.length?r.route[r.route.length-1].end-r.startMin:0;
   let res=a;
   if(a.route.length<4&&used(a)<full*0.6){const b=buildOnce(1.9);if(b.route.length>a.route.length||used(b)>used(a)+45)res=b}
-  if(!res.route.length){
+  if(!res.route.length&&!state.prefs.strict&&!nearbyOrigin){
     // под все пожелания ничего не нашлось: берём то, что открыто и вмещает компанию
     const save=state.prefs;
     state.prefs=Object.assign({},save,{like:[],order:[],feat:[],namedOnly:false,maxStops:0,include:[],boost:[],keep:[],replaceWith:[],cuisine:[]});
     try{const c=buildOnce(1.9);if(c.route.length){c.loose=true;res=c}}finally{state.prefs=save}
   }
-  if(!res.loose)extendOver(res);
   return res;
-}
-// человек хочет больше, чем помещается по времени: всё равно добавляем желаемое после конца, с пометкой
-function extendOver(res){
-  const f=state.form,pr=state.prefs,r=res.route,B=budgetNum()||1e9,n=f.n;if(!r.length)return;
-  const has=t=>r.some(x=>LT(x.p).includes(t));
-  let want=[...new Set([...(pr.order||[]),...(pr.like||[])])].filter(t=>TYPES[t]&&!has(t)&&!(t==="coffee"&&r.some(x=>isEat(x.p))));
-  if(want.includes("food")&&r.some(x=>isEat(x.p)))want=want.filter(t=>t!=="food");
-  let spent=r.reduce((a,x)=>a+(x.p.check||0)*n,0);
-  for(const t of want.slice(0,2)){
-    const last=r[r.length-1].p;let best=null,bs=-1e9,bi=null;
-    for(const p of PLACES){
-      if(r.some(x=>x.p.id===p.id)||!LT(p).includes(t)||!openToday(p)||n>p.maxGroup||!p.who.includes(f.who)&&!(pr.boost||[]).includes(p.id))continue;
-      if(p.id==="kinoparking"&&f.move!=="car")continue;
-      if((pr.exclude||[]).includes(p.id)||(pr.avoid||[]).includes(p.type)||(f.who==="date"&&p.dateNo&&!(pr.boost||[]).includes(p.id)))continue;
-      if(!p.far&&!last.far&&dist(p,last)>5)continue;
-      const sl=slot(p,r[r.length-1].end,last,45);if(!sl)continue;
-      if(sl.end>res.endMin+200)continue;
-      const cost=(p.check||0)*n;if(spent+cost>B)continue;
-      let sc=-sl.leg.min/4-sl.wait/10+(p.pick?2:0)+((pr.boost||[]).includes(p.id)?8:0)+(f.who==="date"&&p.romantic?3:0)+rnd(state.seed,p.id)*2;
-      if(nearbyOrigin && dist(nearbyOrigin,p)>5)continue;
-      sc-=nearbyPenalty(p);
-      if(sc>bs){bs=sc;best=p;bi=sl}
-    }
-    if(best){r.push(Object.assign({p:best,over:true},bi,{cost:(best.check||0)*n}));spent+=(best.check||0)*n}
-  }
 }
 function buildOnce(relax){
   const f=state.form,pr=state.prefs,n=f.n,B=budgetNum()||1e9;
@@ -2357,6 +2367,11 @@ function buildOnce(relax){
       if(used.has(p.id)||pr.exclude.includes(p.id))continue;
       const kept=(pr.keep||[]).includes(p.id);
       const forced=pr.include.includes(p.id)||kept,boosted=(pr.boost||[]).includes(p.id);
+      if(nearbyOrigin && dist(nearbyOrigin,p)>5)continue;
+      if(p.country&&!nearbyOrigin&&!p.kw.some(k=>wl.includes(k))&&wl.trim()!==p.name.toLowerCase()&&!/загород|за город|в лесу|в области|финского залива/.test(wl))continue;
+      if(p.type==="walk"&&!forced&&route.some(x=>x.p.type==="walk"))continue;
+      if(pr.onlyType&&p.type!==pr.onlyType)continue;
+      if(pr.avoid.includes("walk")&&p.type==="walk")continue;
       const asBar=p.type==="food"&&LT(p).includes("bar")&&pr.like.includes("bar");
       const barStop=asBar&&route.some(r=>isEat(r.p));
       const isFood=p.type==="food"&&!barStop;
@@ -2384,7 +2399,7 @@ function buildOnce(relax){
       const tc=clockMin(t),morning=tc>=240&&tc<540&&["food","coffee"].includes(p.type);
       const sl=slot(p,t,cur,p.night&&(boosted||forced)?200:morning?260:boosted||forced?65:40);if(!sl)continue;
       const {leg,arrive,end,wait}=sl,cl=clockMin(arrive);
-      if(end>endMin+10)continue;
+      if(end>endMin)continue;
       const cost=p.check*n;
       if(spent+cost>B)continue;
       let reserve=0;
@@ -2415,6 +2430,14 @@ function buildOnce(relax){
       if(ASK.includes(p.type)&&pr.like.includes(p.type))s+=4;
       if(p.pick)s+=2.5;
       if(p.far)s-=1;
+      if(p.type==="walk"&&!forced&&!boosted){
+        if(p.id==="tauride"&&!/таврич|оранжер|тропич/.test(wl))s-=8;
+        if(/лахт/.test(wl)&&p.id==="lakhtawalk")s+=23;
+        if(/исаак|исаки/.test(wl)&&p.id==="isaacwalk")s+=23;
+        if(/центр(?!а? лахт)/.test(wl)&&!/лахт/.test(wl))s-=Math.min(24,Math.hypot(p.x,p.y)*4);
+        const targets=PLACES.filter(q=>q.type!=="walk"&&!pr.exclude.includes(q.id)&&openToday(q)&&(pr.include.includes(q.id)||pr.like.includes(q.type)&&q.type===ord[1]));
+        if(targets.length)s-=Math.min(25,Math.min(...targets.map(q=>dist(q,p)))*6);
+      }
       if((pr.replaceWith||[]).length&&!kept&&LT(p).some(t=>pr.replaceWith.includes(t)))s+=6;
       if(kept){const nk=(pr.keep||[]).find(id=>!used.has(id));s+=p.id===nk?30:-10}
       if(!forced&&state.recent&&state.recent.has(p.id))s-=state.recentHard?6:3;
@@ -2449,7 +2472,7 @@ function buildOnce(relax){
       if(left<130&&["bar","view","party"].includes(p.type))s+=1.5;
       if(reserve&&spent+cost+reserve>B)s-=12;
       s+=rnd(state.seed,p.id)*3.6;
-      if(nearbyOrigin && !forced && dist(nearbyOrigin,p)>5)continue;
+      
       if(!forced)s-=nearbyPenalty(p);
       if(s>bestS){bestS=s;best=p;bestInfo={leg,arrive,end,cost}}
     }
@@ -2511,7 +2534,9 @@ function stepHTML(i){
     '<p class="micnote" data-micnote="wishIn"></p><span class="lbl" style="margin-top:18px">Лень писать? Выбери</span><div class="chips">'+
     QUICK.map(q=>'<button class="chip" style="--cat:var(--c-'+q.types[0]+')" data-quick="'+q.id+'" aria-pressed="'+f.quick.includes(q.id)+'"><span class="d"></span>'+q.label+'</button>').join("")+
     '<button type="button" class="chip" id="nearby" style="--cat:var(--neon)" aria-pressed="false"><span class="d"></span>Рядом</button></div>'+
-    '<p class="micnote" role="status" id="nearbyStatus"></p>';
+    '<p class="micnote" role="status" id="nearbyStatus"></p>'+
+    '<select hidden id="nearbyArea" aria-label="Выбрать точку отсчёта" style="width:100%;padding:12px;border:1px solid #444;border-radius:14px;background:#121412;color:white;font-size:16px"><option value="">Выбрать место вручную…</option>'+
+    [...PLACES].sort((a,b)=>a.name.localeCompare(b.name,"ru")).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join("")+'</select>';
 }
 function tile(v,t,s){return '<button class="tile" data-who="'+v+'" aria-pressed="'+(state.form.who===v)+'"><b>'+t+'</b><span>'+s+'</span></button>'}
 function renderStep(dir){
@@ -2591,6 +2616,33 @@ function go(id){
   if(cur&&cur.id!==id&&!reduced){cur.classList.add("out");setTimeout(()=>{cur.classList.remove("on","out");show()},240)}
   else{if(cur)cur.classList.remove("on");show()}
 }
+function refineIntent(pr,f){
+  const w=normTxt(f.wish||"");
+  const walk=/гуля|прогул/.test(w)&&!pr.avoid.includes("walk");
+  const cigar=/сигар(?!ет)/.test(w)&&!pr.avoid.includes("cigar");
+  if(walk&&/лахт|исаак|исаки/.test(w)&&!/башн|колоннад|смотров|экскурс|внутр|подня|музе/.test(w)){
+    const area=/лахт/.test(w)?"lakhtawalk":"isaacwalk";
+    for(const k of ["include","boost"])pr[k]=(pr[k]||[]).filter(id=>!["lahta","isaac"].includes(id));
+    if(!pr.exclude.includes(area))pr.include=[...new Set([area,...pr.include])];
+    if(!cigar&&!pr.like.some(t=>!["walk","view","culture"].includes(t)))pr.maxStops=1;
+  }
+  if(walk&&cigar&&!/кальян/.test(w)){
+    pr.like=[...new Set([...pr.like.filter(t=>t!=="hookah"),"walk","cigar"])];
+    const pair=w.search(/гуля|прогул/)<w.search(/сигар/)?["walk","cigar"]:["cigar","walk"];
+    pr.order=[...new Set([...(pr.order||[]).filter(t=>!["hookah","walk","cigar"].includes(t)),...pair])];
+    pr.maxStops=pr.like.length;
+    pr.summary="По порядку — "+pr.order.map(t=>TYPES[t]||t).join(" → ")+".";
+    if(/центр|исаки|исаак/.test(w)&&!/лахт|таврич|марсов/.test(w)){
+      for(const k of ["include","boost"])pr[k]=(pr[k]||[]).filter(id=>!PLACES.some(p=>p.id===id&&p.type==="walk"&&p.id!=="isaacwalk"));
+    }
+    pr.strict=true;
+    for(const k of ["include","boost"])pr[k]=(pr[k]||[]).filter(id=>!PLACES.some(p=>p.id===id&&p.type==="hookah"));
+  }
+  for(const p of PLACES)if(p.country&&p.kw.some(k=>w.includes(k))&&!pr.exclude.includes(p.id)){
+    pr.include=[...new Set([...pr.include,p.id])];pr.strict=true;
+    if(!pr.like.some(t=>t!=="food"&&t!=="coffee"))pr.maxStops=1;
+  }
+}
 async function startBuild(){
   go("s-load");
   const f=state.form;
@@ -2600,6 +2652,7 @@ async function startBuild(){
   const [prefs]=await Promise.all([interpret(f.wish,f.quick),sleep(reduced?0:1900)]);
   clearInterval(tick);
   if(state.want){prefs.include=[...new Set([...(prefs.include||[]),state.want])];state.want=null}
+  refineIntent(prefs,f);
   state.prefs=prefs;state.seed=1+Math.floor(Math.random()*1e6);state.calls=[];state.vip={};state.recent=null;state.recentList=[];
   state.res=build();
   rememberSeen(state.res);
@@ -2945,9 +2998,16 @@ $("#fbApply").addEventListener("click",async()=>{
   pr.replaceWith=c.replace?c.exclude.map(id=>{const q=PLACES.find(z=>z.id===id);return q?q.type:null}).filter(Boolean):[];
   if(pr.keep.length&&pr.maxStops&&pr.maxStops<pr.keep.length)pr.keep=pr.keep.slice(0,pr.maxStops);
   if(pr.keep.length&&(!pr.maxStops||pr.maxStops<pr.keep.length+c.include.length))pr.maxStops=Math.min(6,Math.max(pr.maxStops||0,pr.keep.length+c.include.length+(c.replace?0:0)));
+  if(c.noWalk){
+    pr.strict=true;pr.order=(pr.order||[]).filter(t=>t!=="walk");
+    state.form.quick=state.form.quick.filter(t=>t!=="walk");
+    if(!c.like.length&&pr.keep.length)pr.maxStops=pr.keep.length;
+  }
+  if(c.onlyType)Object.assign(pr,{onlyType:c.onlyType,like:c.like,order:c.like,include:c.include,boost:[],keep:[],maxStops:1,feat:[],namedOnly:false});
+  else if(c.like.length||c.include.length)delete pr.onlyType;
   if(c.fresh)state.res=rebuildDifferent(true);
   else{const prev=state.res?state.res.route.map(x=>x.p.id).join():"";state.seed++;state.res=build();
-    if(state.res.route.map(x=>x.p.id).join()===prev)state.res=rebuildDifferent(false);
+    if(!c.noWalk&&state.res.route.map(x=>x.p.id).join()===prev)state.res=rebuildDifferent(false);
     // названное место не влезло рядом с оставленными: освобождаем место, убирая оставленные с конца
     const want=c.include.filter(id=>!state.res.route.some(x=>x.p.id===id));
     if(want.length&&pr.keep.length){const keep0=pr.keep.slice();
